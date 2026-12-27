@@ -93,7 +93,7 @@ struct ContentView: View {
             if model.isReadingFolder {
                 HStack(spacing: 8) {
                     ProgressView()
-                    Text("正在读取文件夹…").font(.footnote).foregroundStyle(.secondary)
+                    Text("正在读取文件列表，请稍候…").font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
@@ -234,6 +234,8 @@ struct ContentView: View {
             bullet("支持视频：MP4、MOV、M4V、3GP。")
             bullet("MKV、AVI、TS、FLV、WMV 等格式系统图库不支持，会自动跳过，可用视界 MPV、VLC 播放。")
             bullet("若文件在 iCloud 云盘且未下载到本机，请先在“文件”App 里等待下载完成再导入。")
+            bullet("选文件夹时若已进入文件夹内部，请点左上角返回，选中文件夹本身后再点右上角“打开”。")
+            bullet("文件较多时导入需要几分钟，进度条会显示当前文件，请保持 App 在前台、不要锁屏。")
             bullet("2000 个以上建议分批选择；导入时保持 App 在前台，不要锁屏。")
             bullet("导入只新增到“照片”，不会删除“文件”里的原始文件。")
         }

@@ -39,9 +39,9 @@ workflows:
           rm -rf Payload
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          rm -f PhotoImporter-v1.0.ipa
-          zip -qry PhotoImporter-v1.0.ipa Payload
-          ls -lh PhotoImporter-v1.0.ipa
+          rm -f PhotoImporter-v1.1.ipa
+          zip -qry PhotoImporter-v1.1.ipa Payload
+          ls -lh PhotoImporter-v1.1.ipa
     artifacts:
-      - PhotoImporter-v1.0.ipa
+      - PhotoImporter-v1.1.ipa
       - /tmp/xcodebuild_logs/*.log

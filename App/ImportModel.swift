@@ -1,6 +1,5 @@
 import Foundation
 import Photos
-import UIKit
 
 enum MediaKind: String {
     case image
@@ -14,6 +13,11 @@ struct MediaItem: Identifiable, Hashable {
     let kind: MediaKind
     let size: Int64
     var name: String { url.lastPathComponent }
+}
+
+struct FolderScanResult {
+    var items: [MediaItem] = []
+    var errorMessage: String?
 }
 
 @MainActor
@@ -30,7 +34,9 @@ final class ImportModel: ObservableObject {
     @Published var statusText = "还没有选择文件"
     @Published var permissionDenied = false
 
-    private var securityRoot: URL?
+    /// 由系统文件选择器直接授权的 URL（多选文件或文件夹根目录），
+    /// 在用户清空/切换前持续持有安全访问权限。
+    private var scopedURLs: [URL] = []
 
     nonisolated static let imageExts: Set<String> = [
         "jpg", "jpeg", "png", "heic", "heif", "gif", "tiff", "tif",
@@ -48,6 +54,23 @@ final class ImportModel: ObservableObject {
     var videoCount: Int { items.filter { $0.kind == .video }.count }
     var totalSize: Int64 { items.reduce(0) { $0 + $1.size } }
 
+    // MARK: - 安全范围
+
+    private func retainAccess(to urls: [URL]) {
+        for url in urls {
+            if url.startAccessingSecurityScopedResource() {
+                scopedURLs.append(url)
+            }
+        }
+    }
+
+    private func releaseAccess() {
+        for url in scopedURLs {
+            url.stopAccessingSecurityScopedResource()
+        }
+        scopedURLs.removeAll()
+    }
+
     nonisolated static func kind(for ext: String) -> MediaKind {
         let e = ext.lowercased()
         if imageExts.contains(e) { return .image }
@@ -60,60 +83,106 @@ final class ImportModel: ObservableObject {
         return Int64(v ?? 0)
     }
 
-    nonisolated static func enumerateFolder(_ folder: URL) -> [URL] {
-        var result: [URL] = []
-        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey]
-        guard let enumerator = FileManager.default.enumerator(
-            at: folder,
-            includingPropertiesForKeys: keys,
-            options: [.skipsHiddenFiles]
-        ) else { return result }
+    /// 使用 NSFileCoordinator 协调读取文件夹，兼容 iCloud / 文件提供商占位文件。
+    /// 调用前需已对 folder 调用 startAccessingSecurityScopedResource。
+    nonisolated static func scanFolder(_ folder: URL) -> FolderScanResult {
+        var result = FolderScanResult()
+        var coordError: NSError?
 
-        for case let url as URL in enumerator {
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
-               !isDir.boolValue {
-                result.append(url)
+        NSFileCoordinator().coordinate(
+            readingItemAt: folder,
+            options: [],
+            error: &coordError
+        ) { coordinatedURL in
+            let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey]
+            guard let enumerator = FileManager.default.enumerator(
+                at: coordinatedURL,
+                includingPropertiesForKeys: keys,
+                options: [.skipsHiddenFiles]
+            ) else {
+                return
             }
+
+            var files: [URL] = []
+            for case let url as URL in enumerator {
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+                   !isDir.boolValue {
+                    files.append(url)
+                }
+            }
+
+            result.items = files.map {
+                MediaItem(
+                    url: $0,
+                    kind: kind(for: $0.pathExtension),
+                    size: sizeOf($0)
+                )
+            }
+        }
+
+        if let error = coordError {
+            result.errorMessage = error.localizedDescription
         }
         return result
     }
 
-    /// 文件多选（asCopy）或文件夹选择后的统一入口
+    /// 文件多选（in-place）或文件夹选择后的统一入口
     func handlePicked(_ urls: [URL], folder: Bool) {
-        guard !urls.isEmpty else { return }
+        guard let firstURL = urls.first else { return }
 
-        if folder, let root = urls.first {
-            if let oldRoot = securityRoot {
-                oldRoot.stopAccessingSecurityScopedResource()
-            }
-            securityRoot = root
-            _ = root.startAccessingSecurityScopedResource()
+        if folder {
+            // 切换文件夹：释放上一个目录的授权，持有新目录。
+            releaseAccess()
+            retainAccess(to: [firstURL])
+
             isReadingFolder = true
-            statusText = "正在读取文件夹，请稍候…"
+            statusText = "正在读取文件夹；若文件在 iCloud 或网盘，可能需要先等待下载…"
+
+            let root = firstURL
             Task.detached {
-                let files = Self.enumerateFolder(root)
-                let mapped: [MediaItem] = files.map {
-                    MediaItem(url: $0,
-                              kind: Self.kind(for: $0.pathExtension),
-                              size: Self.sizeOf($0))
-                }
+                let scan = Self.scanFolder(root)
                 await MainActor.run {
-                    self.append(mapped)
                     self.isReadingFolder = false
-                    let supported = self.items.filter { $0.kind != .unsupported }.count
-                    self.statusText = "文件夹读取完成，共 \(self.items.count) 个文件，可导入 \(supported) 个"
+
+                    if let message = scan.errorMessage {
+                        self.statusText = "读取文件夹失败：\(message)。可把文件夹移动到“我的 iPhone”本地后重试。"
+                        return
+                    }
+
+                    self.append(scan.items)
+                    let supported = self.supportedItems.count
+
+                    if scan.items.isEmpty {
+                        self.statusText = "这个文件夹里没有找到文件。若文件在 iCloud，请先在“文件”App 中下载完成再选。"
+                    } else {
+                        self.statusText = "文件夹读取完成：共 \(self.items.count) 个文件，可导入 \(supported) 个。"
+                    }
                 }
             }
         } else {
-            let mapped: [MediaItem] = urls.map {
-                MediaItem(url: $0,
-                          kind: Self.kind(for: $0.pathExtension),
-                          size: Self.sizeOf($0))
+            // in-place 多选：立即持有每个文件的安全访问权，不再让系统整批复制。
+            retainAccess(to: urls)
+
+            isReadingFolder = true
+            statusText = "正在读取所选文件…"
+
+            let picked = urls
+            Task.detached {
+                let mapped = picked.map {
+                    MediaItem(
+                        url: $0,
+                        kind: Self.kind(for: $0.pathExtension),
+                        size: Self.sizeOf($0)
+                    )
+                }
+                await MainActor.run {
+                    self.isReadingFolder = false
+                    self.append(mapped)
+                    let supported = self.supportedItems.count
+                    self.statusText = "已选择 \(self.items.count) 个文件，可导入 \(supported) 个。"
+                }
             }
-            append(mapped)
-            let supported = items.filter { $0.kind != .unsupported }.count
-            statusText = "已选择 \(items.count) 个文件，可导入 \(supported) 个"
         }
     }
 
@@ -129,10 +198,7 @@ final class ImportModel: ObservableObject {
     }
 
     func clear() {
-        if let root = securityRoot {
-            root.stopAccessingSecurityScopedResource()
-            securityRoot = nil
-        }
+        releaseAccess()
         items.removeAll()
         successCount = 0
         failCount = 0
@@ -165,11 +231,6 @@ final class ImportModel: ObservableObject {
         failures.removeAll()
         progress = 0
 
-        let rootStarted = securityRoot?.startAccessingSecurityScopedResource() ?? false
-        defer {
-            if rootStarted { securityRoot?.stopAccessingSecurityScopedResource() }
-        }
-
         let total = toImport.count
         for (index, item) in toImport.enumerated() {
             currentName = item.name
@@ -187,6 +248,9 @@ final class ImportModel: ObservableObject {
         currentName = ""
         var text = "导入完成：成功 \(successCount) 个，失败 \(failCount) 个"
         if skipCount > 0 { text += "，不支持格式跳过 \(skipCount) 个" }
+        if failCount > 0 {
+            text += "。失败多为文件尚未下载完成或格式异常，可在“文件”App 下载后重试。"
+        }
         statusText = text
     }
 

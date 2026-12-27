@@ -16,9 +16,11 @@ struct DocumentPicker: UIViewControllerRepresentable {
         let controller: UIDocumentPickerViewController
         switch mode {
         case .files:
+            // in-place 打开：系统不会先把上千个文件复制到临时目录，
+            // 安全访问权由 ImportModel 在回调后统一 start/stop。
             controller = UIDocumentPickerViewController(
                 forOpeningContentTypes: [.image, .movie],
-                asCopy: true
+                asCopy: false
             )
             controller.allowsMultipleSelection = true
         case .folder:
