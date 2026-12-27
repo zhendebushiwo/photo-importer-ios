@@ -151,7 +151,7 @@ final class ImportModel: ObservableObject {
             return
         }
 
-        let auth = await PHPhotoLibrary.shared().requestAuthorization(for: .addOnly)
+        let auth = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard auth == .authorized || auth == .limited else {
             permissionDenied = true
             statusText = "没有相册添加权限，请在系统设置中允许“图库导入助手”添加照片"
