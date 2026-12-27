@@ -34,7 +34,7 @@ final class ImportModel: ObservableObject {
 
     nonisolated static let imageExts: Set<String> = [
         "jpg", "jpeg", "png", "heic", "heif", "gif", "tiff", "tif",
-        "webp", "dng", "bmp", "heic"
+        "webp", "dng", "bmp"
     ]
     nonisolated static let videoExts: Set<String> = [
         "mp4", "mov", "m4v", "3gp", "3g2", "qt"
@@ -84,7 +84,11 @@ final class ImportModel: ObservableObject {
         guard !urls.isEmpty else { return }
 
         if folder, let root = urls.first {
+            if let oldRoot = securityRoot {
+                oldRoot.stopAccessingSecurityScopedResource()
+            }
             securityRoot = root
+            _ = root.startAccessingSecurityScopedResource()
             isReadingFolder = true
             statusText = "正在读取文件夹，请稍候…"
             Task.detached {

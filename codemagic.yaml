@@ -1,0 +1,47 @@
+workflows:
+  unsigned-ipa:
+    name: 图库导入助手-未签名IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - name: 安装 XcodeGen
+        script: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+      - name: 生成 Xcode 工程
+        script: xcodegen generate
+      - name: 编译真机 arm64（不签名）
+        script: |
+          set -e
+          xcodebuild \
+            -project PhotoImporter.xcodeproj \
+            -scheme PhotoImporter \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+      - name: 打包成 IPA
+        script: |
+          set -e
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "APP_PATH=$APP_PATH"
+          if [ -z "$APP_PATH" ]; then
+            echo "未找到编译产物 .app"
+            exit 1
+          fi
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          rm -f PhotoImporter-v1.0.ipa
+          zip -qry PhotoImporter-v1.0.ipa Payload
+          ls -lh PhotoImporter-v1.0.ipa
+    artifacts:
+      - PhotoImporter-v1.0.ipa
+      - /tmp/xcodebuild_logs/*.log

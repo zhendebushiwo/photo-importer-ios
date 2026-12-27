@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @StateObject private var model = ImportModel()
@@ -206,7 +207,7 @@ struct ContentView: View {
             Text("失败文件（\(model.failures.count)）").font(.headline)
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(model.failures, id: \.self) { name in
+                    ForEach(Array(model.failures.enumerated()), id: \.offset) { _, name in
                         Text("• \(name)")
                             .font(.caption)
                             .foregroundStyle(.red)
